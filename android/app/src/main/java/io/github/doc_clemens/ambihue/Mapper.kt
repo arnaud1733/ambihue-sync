@@ -27,13 +27,14 @@ class Mapper(
     private val mapping = HashMap<Int, List<Pair<Float, Zone>>>()
     private val tops = ArrayList<Pair<Float, Zone>>()
     private val hasBottom: Boolean
+    private val rightCount = topology.optInt("right")
 
     init {
         val nl = topology.optInt("left"); val nt = topology.optInt("top")
         val nr = topology.optInt("right"); val nb = topology.optInt("bottom")
         for (i in 0 until nl) zones["left" to i] = floatArrayOf(-1f, -1f + (2 * i + 1f) / nl)
         for (i in 0 until nt) zones["top" to i] = floatArrayOf(-1f + (2 * i + 1f) / nt, 1f)
-        for (i in 0 until nr) zones["right" to i] = floatArrayOf(1f, -1f + (2 * i + 1f) / nr)
+        for (i in 0 until nr) zones["right" to i] = floatArrayOf(1f, 1f - (2 * i + 1f) / nr) // clockwise: index 0 = top
         for (i in 0 until nb) zones["bottom" to i] = floatArrayOf(1f - (2 * i + 1f) / nb, -1f)
         hasBottom = nb > 0
         if (!hasBottom) for (i in 0 until 15) zones["vbottom" to i] = floatArrayOf(-1f + (2 * i + 1f) / 15, -1f)
@@ -131,8 +132,9 @@ class Mapper(
     private fun withVirtualBottom(cols: Map<Zone, FloatArray>): Map<Zone, FloatArray> {
         if (hasBottom) return cols
         fun low(side: String): FloatArray? {
-            val c0 = cols[side to 0] ?: return null
-            val c1 = cols[side to 1] ?: return c0
+            val a = if (side == "right") rightCount - 1 else 0; val b = if (side == "right") rightCount - 2 else 1
+            val c0 = cols[side to a] ?: return null
+            val c1 = cols[side to b] ?: return c0
             return FloatArray(3) { c0[it] * 0.8f + c1[it] * 0.2f }
         }
         val l = low("left") ?: return cols
