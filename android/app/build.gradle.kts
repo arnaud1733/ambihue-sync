@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "0.8.1-droite"
+        versionName = System.getenv("VERSION_NAME") ?: "0.9.0-bas"
     }
 
     signingConfigs {

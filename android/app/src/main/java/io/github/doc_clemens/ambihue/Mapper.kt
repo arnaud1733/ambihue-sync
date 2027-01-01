@@ -25,7 +25,6 @@ class Mapper(
 ) {
     private val zones = HashMap<Zone, FloatArray>()
     private val mapping = HashMap<Int, List<Pair<Float, Zone>>>()
-    private val tops = ArrayList<Pair<Float, Zone>>()
     private val hasBottom: Boolean
     private val rightCount = topology.optInt("right")
 
@@ -38,8 +37,6 @@ class Mapper(
         for (i in 0 until nb) zones["bottom" to i] = floatArrayOf(1f - (2 * i + 1f) / nb, -1f)
         hasBottom = nb > 0
         if (!hasBottom) for (i in 0 until 15) zones["vbottom" to i] = floatArrayOf(-1f + (2 * i + 1f) / 15, -1f)
-        for ((k, p) in zones) if (k.first == "top") tops.add(p[0] to k)
-        tops.sortBy { it.first }
 
         // sample points per channel: (u, v, gain)
         val samples = HashMap<Int, List<FloatArray>>()
@@ -102,6 +99,36 @@ class Mapper(
             return -len / 2 / half to len / 2 / half
         }
 
+        /**
+         * Blend two colours. Two clearly coloured ends go around the colour wheel (red -> orange -> yellow -> green)
+         * instead of through a dull mix; greyish or opposite colours fall back to a plain mix, so nothing flips.
+         */
+        fun blend(a: FloatArray, b: FloatArray, t: Float): FloatArray {
+            val mix = FloatArray(3) { a[it] * (1 - t) + b[it] * t }
+            val (ha, sa, va) = hsv(a); val (hb, sb, vb) = hsv(b)
+            val d = (hb - ha + 540f) % 360f - 180f
+            val w = ((min(sa * va, sb * vb) - 0.05f) / 0.2f).coerceIn(0f, 1f) * ((150f - abs(d)) / 30f).coerceIn(0f, 1f)
+            if (w <= 0f) return mix
+            val h = rgb((ha + d * t + 360f) % 360f, sa + (sb - sa) * t, va + (vb - va) * t)
+            return FloatArray(3) { mix[it] * (1 - w) + h[it] * w }
+        }
+
+        private fun hsv(c: FloatArray): FloatArray {
+            val mx = max(c[0], max(c[1], c[2])); val d = mx - min(c[0], min(c[1], c[2]))
+            if (d <= 0f) return floatArrayOf(0f, 0f, mx)
+            val h = when (mx) {
+                c[0] -> (c[1] - c[2]) / d
+                c[1] -> (c[2] - c[0]) / d + 2
+                else -> (c[0] - c[1]) / d + 4
+            }
+            return floatArrayOf((h * 60f + 360f) % 360f, d / mx, mx)
+        }
+
+        private fun rgb(h: Float, s: Float, v: Float): FloatArray {
+            fun f(n: Float): Float { val k = (n + h / 60f) % 6f; return v - v * s * max(0f, min(k, min(4f - k, 1f))) }
+            return floatArrayOf(f(5f), f(3f), f(1f))
+        }
+
         /** Strip parts beyond the picture carry the edge colour and fade out towards the strip's end. */
         fun fadeAt(u: Float, uL: Float, uR: Float, fade: Boolean): Float {
             if (!fade) return 1f
@@ -111,48 +138,16 @@ class Mapper(
         }
     }
 
-    private fun topAt(cols: Map<Zone, FloatArray>, u: Float): FloatArray? {
-        if (tops.isEmpty()) return null
-        if (u <= tops.first().first) return cols[tops.first().second]
-        for (i in 0 until tops.size - 1) {
-            val (u0, k0) = tops[i]; val (u1, k1) = tops[i + 1]
-            if (u <= u1) {
-                val c0 = cols[k0] ?: return null; val c1 = cols[k1] ?: return null
-                val t = (u - u0) / (u1 - u0)
-                return FloatArray(3) { c0[it] * (1 - t) + c1[it] * t }
-            }
-        }
-        return cols[tops.last().second]
-    }
-
     /**
-     * No bottom LEDs: estimate the bottom edge from all zones – each top-edge column corrected by the
-     * top-to-bottom change seen at the sides (lowest side zones weighted with the next one up a little).
+     * No bottom LEDs: estimate the bottom edge from the two bottom corners (lowest side zones), blended
+     * across the picture. On photos this is clearly closer to the real bottom edge than using the top edge.
      */
     private fun withVirtualBottom(cols: Map<Zone, FloatArray>): Map<Zone, FloatArray> {
         if (hasBottom) return cols
-        fun low(side: String): FloatArray? {
-            val a = if (side == "right") rightCount - 1 else 0; val b = if (side == "right") rightCount - 2 else 1
-            val c0 = cols[side to a] ?: return null
-            val c1 = cols[side to b] ?: return c0
-            return FloatArray(3) { c0[it] * 0.8f + c1[it] * 0.2f }
-        }
-        val l = low("left") ?: return cols
-        val r = low("right") ?: return cols
+        val l = cols["left" to 0] ?: return cols
+        val r = cols["right" to rightCount - 1] ?: return cols
         val out = HashMap(cols)
-        for ((k, z) in zones) {
-            if (k.first != "vbottom") continue
-            val u = z[0]; val t = (u + 1) / 2
-            val side = FloatArray(3) { l[it] * (1 - t) + r[it] * t }
-            val top = topAt(cols, u)
-            out[k] = if (top == null) side else {
-                // Coons patch: the top-edge column above, shifted by how the colour changes from top to bottom
-                // at the two sides (lowest side zones vs. top corners), blended linearly across the picture.
-                // Every column keeps its own colour, the corners match the lowest side LEDs.
-                val tl = cols[tops.first().second]!!; val tr = cols[tops.last().second]!!
-                FloatArray(3) { (top[it] + (l[it] - tl[it]) * (1 - t) + (r[it] - tr[it]) * t).coerceIn(0f, 1f) }
-            }
-        }
+        for ((k, z) in zones) if (k.first == "vbottom") out[k] = blend(l, r, (z[0] + 1) / 2)
         return out
     }
 
